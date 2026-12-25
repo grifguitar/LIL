@@ -1,0 +1,120 @@
+name: C++ checks
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.cxx }} / Debug and Release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cxx: [g++, clang++-22]
+    env:
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Verify pinned dependencies
+        run: |
+          test "$(uname -m)" = x86_64
+          for module in third_party/{alex,stx-btree}; do
+            test "$(git -C "$module" rev-parse HEAD)" = "$(git rev-parse "HEAD:$module")"
+          done
+
+      - name: Install Clang runtimes
+        if: matrix.cxx == 'clang++-22'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-rt-22-dev
+
+      - name: Check script arguments and default profiles
+        run: bash tests/check_scripts.sh
+
+      - name: Check four indexes, sanitizers, stress and CLI
+        run: |
+          ./build.sh
+          for mode in debug release-sanitized release; do
+            test "$(cat "build/$mode/indexes.txt")" = map,student,btree,alex
+          done
+
+      - name: Run README example and verify test build
+        run: |
+          ./run.sh -i student -k uniform64 --size 20000 --queries 10000 --mixed --no-repeats
+          ./run.sh --help | diff -u - <(build/bench/lil_benchmark --help)
+          cmake --build build/release --target lil_tests
+          ctest --test-dir build/release --no-tests=error -R 'IndexTest.EmptySingletonAndDuplicates/'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: tests-${{ matrix.cxx }}
+          path: |
+            build/*/results.xml
+            build/*/Testing/Temporary/LastTest.log
+          retention-days: 2
+
+  analysis:
+    name: clang-format and clang-tidy
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Configure analysis
+        run: |
+          cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER=clang++-22 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+
+      - name: Check formatting
+        run: cmake --build build/debug --target format-check
+
+      - name: Validate clang-tidy configuration
+        run: clang-tidy-22 --verify-config
+
+      - name: Run clang-tidy
+        run: |
+          run-clang-tidy-22 -quiet -p build/debug -clang-tidy-binary clang-tidy-22 \
+            "^$GITHUB_WORKSPACE/(src|tests)/" 2>&1 | tee build/debug/clang-tidy.log
+
+      - name: Coverage of index adapters
+        if: github.repository == 'grifguitar/LIL'
+        env:
+          LLVM_PROFILE_FILE: ${{ github.workspace }}/build/test-%p.profraw
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm-22 libclang-rt-22-dev
+          cmake -S . -B build/debug -DLIL_ENABLE_COVERAGE=ON
+          cmake --build build/debug --target lil_tests lil_benchmark --parallel 2
+          ctest --test-dir build/debug --no-tests=error --output-on-failure -E 'IndexTest.Stress/'
+          llvm-profdata-22 merge -sparse build/test-*.profraw -o build/coverage.profdata
+          llvm-cov-22 report build/debug/lil_tests -instr-profile=build/coverage.profdata \
+            -ignore-filename-regex='(^|/)third_party/' src/public src/core | tee build/coverage.txt
+          for path in map/map_index alex/alex_index btree/btree_index student/my_index; do
+            grep -Fq "core/$path.cpp" build/coverage.txt
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: analysis
+          path: |
+            build/debug/clang-tidy.log
+            build/coverage.txt
+          retention-days: 2

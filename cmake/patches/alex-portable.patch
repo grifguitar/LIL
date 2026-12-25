@@ -1,0 +1,180 @@
+--- a/alex_base.h
++++ b/alex_base.h
+@@ -15,2 +15,3 @@
+ #include <chrono>
++#include <cmath>
+ #include <cstring>
+@@ -24,7 +25,2 @@
+ #include <vector>
+-#ifdef _MSC_VER
+-#include <intrin.h>
+-#else
+-#include <x86intrin.h>
+-#endif
+ #include <bitset>
+@@ -181,3 +177,11 @@
+ inline int count_ones(uint64_t value) {
+-  return static_cast<int>(_mm_popcnt_u64(value));
++  return __builtin_popcountll(value);
++}
++
++inline int count_leading_zeros(uint64_t value) {
++  return value == 0 ? 64 : __builtin_clzll(value);
++}
++
++inline int count_trailing_zeros(uint64_t value) {
++  return value == 0 ? 64 : __builtin_ctzll(value);
+ }
+@@ -371,27 +375,2 @@
+
+-// https://stackoverflow.com/questions/1666093/cpuid-implementations-in-c
+-class CPUID {
+-  uint32_t regs[4];
+-
+- public:
+-  explicit CPUID(unsigned i, unsigned j) {
+-#ifdef _WIN32
+-    __cpuidex((int*)regs, (int)i, (int)j);
+-#else
+-    asm volatile("cpuid"
+-                 : "=a"(regs[0]), "=b"(regs[1]), "=c"(regs[2]), "=d"(regs[3])
+-                 : "a"(i), "c"(j));
+-#endif
+-  }
+-
+-  const uint32_t& EAX() const { return regs[0]; }
+-  const uint32_t& EBX() const { return regs[1]; }
+-  const uint32_t& ECX() const { return regs[2]; }
+-  const uint32_t& EDX() const { return regs[3]; }
+-};
+-
+-// https://en.wikipedia.org/wiki/CPUID#EAX=7,_ECX=0:_Extended_Features
+-inline bool cpu_supports_bmi() {
+-  return static_cast<bool>(CPUID(7, 0).EBX() & (1 << 3));
+-}
+ }
+\ No newline at end of file
+--- a/alex_nodes.h
++++ b/alex_nodes.h
+@@ -70,5 +70,6 @@
+   typedef AlexModelNode<T, P, Alloc> self_type;
+-  typedef typename Alloc::template rebind<self_type>::other alloc_type;
+-  typedef typename Alloc::template rebind<AlexNode<T, P>*>::other
+-      pointer_alloc_type;
++  using alloc_traits = std::allocator_traits<Alloc>;
++  using alloc_type = typename alloc_traits::template rebind_alloc<self_type>;
++  using pointer_alloc_type =
++      typename alloc_traits::template rebind_alloc<AlexNode<T, P>*>;
+
+@@ -296,7 +297,8 @@
+   typedef AlexDataNode<T, P, Compare, Alloc, allow_duplicates> self_type;
+-  typedef typename Alloc::template rebind<self_type>::other alloc_type;
+-  typedef typename Alloc::template rebind<T>::other key_alloc_type;
+-  typedef typename Alloc::template rebind<P>::other payload_alloc_type;
+-  typedef typename Alloc::template rebind<V>::other value_alloc_type;
+-  typedef typename Alloc::template rebind<uint64_t>::other bitmap_alloc_type;
++  using alloc_traits = std::allocator_traits<Alloc>;
++  using alloc_type = typename alloc_traits::template rebind_alloc<self_type>;
++  using key_alloc_type = typename alloc_traits::template rebind_alloc<T>;
++  using payload_alloc_type = typename alloc_traits::template rebind_alloc<P>;
++  using value_alloc_type = typename alloc_traits::template rebind_alloc<V>;
++  using bitmap_alloc_type = typename alloc_traits::template rebind_alloc<uint64_t>;
+
+@@ -549,3 +551,3 @@
+       bitmap_data &= ((1ULL << right_bit_pos) - 1);
+-      num_keys += _mm_popcnt_u64(bitmap_data);
++      num_keys += count_ones(bitmap_data);
+     } else {
+@@ -554,5 +556,5 @@
+       left_bitmap_data &= ~((1ULL << bit_pos) - 1);
+-      num_keys += _mm_popcnt_u64(left_bitmap_data);
++      num_keys += count_ones(left_bitmap_data);
+       for (int i = left_bitmap_idx + 1; i < right_bitmap_idx; i++) {
+-        num_keys += _mm_popcnt_u64(bitmap_[i]);
++        num_keys += count_ones(bitmap_[i]);
+       }
+@@ -562,3 +564,3 @@
+         right_bitmap_data &= ((1ULL << bit_pos) - 1);
+-        num_keys += _mm_popcnt_u64(right_bitmap_data);
++        num_keys += count_ones(right_bitmap_data);
+       }
+@@ -1940,3 +1942,3 @@
+         (bitmap_pos == bitmap_size_ - 1 &&
+-         _mm_popcnt_u64(bitmap_[bitmap_pos]) ==
++         count_ones(bitmap_[bitmap_pos]) ==
+              data_capacity_ - ((bitmap_size_ - 1) << 6))) {
+@@ -1957,6 +1959,6 @@
+           int left_gap_pos = ((bitmap_pos - bitmap_distance + 1) << 6) -
+-                             static_cast<int>(_lzcnt_u64(~left_bitmap_data)) -
++                             count_leading_zeros(~left_bitmap_data) -
+                              1;
+           int right_gap_pos = ((bitmap_pos + bitmap_distance) << 6) +
+-                              static_cast<int>(_tzcnt_u64(~right_bitmap_data));
++                              count_trailing_zeros(~right_bitmap_data);
+           if (pos - left_gap_pos <= right_gap_pos - pos ||
+@@ -1969,3 +1971,3 @@
+           int left_gap_pos = ((bitmap_pos - bitmap_distance + 1) << 6) -
+-                             static_cast<int>(_lzcnt_u64(~left_bitmap_data)) -
++                             count_leading_zeros(~left_bitmap_data) -
+                              1;
+@@ -1977,4 +1979,3 @@
+                 ((bitmap_pos + bitmap_distance + 1) << 6) +
+-                static_cast<int>(
+-                    _tzcnt_u64(~bitmap_[bitmap_pos + bitmap_distance + 1]));
++                count_trailing_zeros(~bitmap_[bitmap_pos + bitmap_distance + 1]);
+             if (pos - left_gap_pos <= right_gap_pos - pos ||
+@@ -1990,3 +1991,3 @@
+           int right_gap_pos = ((bitmap_pos + bitmap_distance) << 6) +
+-                              static_cast<int>(_tzcnt_u64(~right_bitmap_data));
++                              count_trailing_zeros(~right_bitmap_data);
+           if (right_gap_pos < data_capacity_) {
+@@ -1998,4 +1999,3 @@
+                   ((bitmap_pos - bitmap_distance) << 6) -
+-                  static_cast<int>(
+-                      _lzcnt_u64(~bitmap_[bitmap_pos - bitmap_distance - 1])) -
++                  count_leading_zeros(~bitmap_[bitmap_pos - bitmap_distance - 1]) -
+                   1;
+@@ -2017,3 +2017,3 @@
+           if (bitmap_[i] != static_cast<uint64_t>(-1)) {
+-            return ((i + 1) << 6) - static_cast<int>(_lzcnt_u64(~bitmap_[i])) -
++            return ((i + 1) << 6) - count_leading_zeros(~bitmap_[i]) -
+                    1;
+@@ -2025,3 +2025,3 @@
+             int right_gap_pos =
+-                (i << 6) + static_cast<int>(_tzcnt_u64(~bitmap_[i]));
++                (i << 6) + count_trailing_zeros(~bitmap_[i]);
+             if (right_gap_pos >= data_capacity_) {
+@@ -2048,3 +2048,3 @@
+         closest_right_gap_distance =
+-            static_cast<int>(_tzcnt_u64(bitmap_right_gaps)) - bit_pos;
++            count_trailing_zeros(bitmap_right_gaps) - bit_pos;
+       } else if (bitmap_pos + 1 < bitmap_size_) {
+@@ -2052,3 +2052,3 @@
+         closest_right_gap_distance =
+-            64 + static_cast<int>(_tzcnt_u64(~bitmap_[bitmap_pos + 1])) -
++            64 + count_trailing_zeros(~bitmap_[bitmap_pos + 1]) -
+             bit_pos;
+@@ -2062,3 +2062,3 @@
+         closest_left_gap_distance =
+-            bit_pos - (63 - static_cast<int>(_lzcnt_u64(bitmap_left_gaps)));
++            bit_pos - (63 - count_leading_zeros(bitmap_left_gaps));
+       } else if (bitmap_pos > 0) {
+@@ -2066,3 +2066,3 @@
+         closest_left_gap_distance =
+-            bit_pos + static_cast<int>(_lzcnt_u64(~bitmap_[bitmap_pos - 1])) +
++            bit_pos + count_leading_zeros(~bitmap_[bitmap_pos - 1]) +
+             1;
+--- a/alex.h
++++ b/alex.h
+@@ -2838,4 +2838,3 @@
+       }
+-      assert(cpu_supports_bmi());
+-      int bit_pos = static_cast<int>(63 - _lzcnt_u64(cur_bitmap_data_));
++      int bit_pos = 63 - count_leading_zeros(cur_bitmap_data_);
+       cur_idx_ = (cur_bitmap_idx_ << 6) + bit_pos;
+@@ -2964,4 +2963,3 @@
+       }
+-      assert(cpu_supports_bmi());
+-      int bit_pos = static_cast<int>(63 - _lzcnt_u64(cur_bitmap_data_));
++      int bit_pos = 63 - count_leading_zeros(cur_bitmap_data_);
+       cur_idx_ = (cur_bitmap_idx_ << 6) + bit_pos;

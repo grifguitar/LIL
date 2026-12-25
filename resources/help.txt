@@ -1,0 +1,33 @@
+./run.sh [опции]
+
+Для проверки решения выполните ./build.sh. Измерения выполняются в Release без санитайзеров.
+В терминале видны повторы и медиана. Все строки последнего успешного запуска — в build/results.csv.
+
+Без аргументов запускаются четыре режима student на books64 с uniform и seed 1866.
+В каждом 200 млн ключей, 100 млн операций и три повтора. Команды для отдельных режимов
+
+  ./run.sh -i student -k books64 --full
+  ./run.sh -i student -k books64 --full --lower-bound
+  ./run.sh -i student -k books64 --full --mixed
+  ./run.sh -i student -k books64 --full --lower-bound --mixed
+
+Загрузить Books в data/ можно командой ./download.sh books64.
+При явных опциях по умолчанию uniform32, 20 млн ключей, 10 млн операций find, начальная загрузка 50%, три повтора.
+Для каждого набора запускаются все нагрузки по порядку. Разделитель списков — запятая.
+
+  -i, --index       По умолчанию доступные из btree,alex,student. Можно добавить map
+  -k, --keyset      uniform32 (по умолчанию), linear32, uniform64, normal64, lognormal64, linear64
+                    Файлы SOSD из GRE — books64, osm64, wiki64, fb64
+  -w, --workload    uniform по умолчанию. Также zipf, xy90, xy99, xy9999
+  --mixed           80% чтений, 10% попыток вставки, 10% попыток удаления. По умолчанию только чтения
+  --lower-bound     Читать через lower_bound вместо find
+  --layout MODE     Горячие ключи Zipf и X/Y. Варианты shuffled (по умолчанию), left, right
+  --no-repeats      Один повтор
+  --full            Все уникальные ключи и 100 млн операций. Без --size и --queries
+  --size N          Число уникальных ключей
+  --queries Q       Число операций. По умолчанию N / 2 с округлением вниз, для --mixed кратно 10
+  --seed S          Начальное значение генератора, по умолчанию 1866
+  --segments K      Число участков для linear32 и linear64, по умолчанию max(1, N / 2000)
+  --help            Показать справку
+
+./run.sh -i student -k uniform64 --size 20000 --queries 10000 --mixed --no-repeats

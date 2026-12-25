@@ -1,0 +1,8 @@
+[submodule "third_party/alex"]
+	path = third_party/alex
+	url = https://github.com/microsoft/ALEX.git
+	branch = master
+[submodule "third_party/stx-btree"]
+	path = third_party/stx-btree
+	url = https://github.com/bingmann/stx-btree.git
+	branch = master
